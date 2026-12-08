@@ -1,0 +1,64 @@
+workflows:
+  unifiedfeed-ios:
+    name: UnifiedFeed iOS (unsigned IPA)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          if [ -f "$CM_BUILD_DIR/project.yml" ]; then
+            PROJECT_DIR="$CM_BUILD_DIR"
+          elif [ -f "$CM_BUILD_DIR/UnifiedFeed/project.yml" ]; then
+            PROJECT_DIR="$CM_BUILD_DIR/UnifiedFeed"
+          else
+            echo "Could not find project.yml at repository root or in UnifiedFeed/"
+            exit 1
+          fi
+          cd "$PROJECT_DIR"
+          # The supplied project.yml references Sources/Info.plist, but that file
+          # is not included in the uploaded source ZIP. Create a minimal plist;
+          # XcodeGen will merge the properties declared in project.yml.
+          if [ ! -f Sources/Info.plist ]; then
+            mkdir -p Sources
+            cat > Sources/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict/></plist>
+          PLIST
+          fi
+          xcodegen generate
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$CM_ENV"
+      - name: Build app without Apple signing
+        script: |
+          cd "$PROJECT_DIR"
+          xcodebuild \
+            -project UnifiedFeed.xcodeproj \
+            -scheme UnifiedFeed \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PROJECT_DIR/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package unsigned IPA for later signing
+        script: |
+          APP_PATH="$PROJECT_DIR/build/DerivedData/Build/Products/Release-iphoneos/UnifiedFeed.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Build succeeded but UnifiedFeed.app was not found at $APP_PATH"
+            exit 1
+          fi
+          mkdir -p "$PROJECT_DIR/build/ipa/Payload"
+          cp -R "$APP_PATH" "$PROJECT_DIR/build/ipa/Payload/UnifiedFeed.app"
+          cd "$PROJECT_DIR/build/ipa"
+          /usr/bin/zip -qry "$PROJECT_DIR/build/UnifiedFeed-unsigned.ipa" Payload
+    artifacts:
+      - UnifiedFeed/build/UnifiedFeed-unsigned.ipa
+      - build/UnifiedFeed-unsigned.ipa
+      - UnifiedFeed/build/DerivedData/Logs/Build/*.xcactivitylog
+      - build/DerivedData/Logs/Build/*.xcactivitylog
+      - /tmp/xcodebuild_logs/*.log
